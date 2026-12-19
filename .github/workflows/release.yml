@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.repository }}-${{ github.ref }}
@@ -19,7 +19,9 @@ jobs:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - name: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -35,6 +37,13 @@ jobs:
       - name: download-dependencies
         run: go mod download
 
+      - name: Check for a tagged run
+        run: |
+          if git tag --points-at HEAD | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Commit already tagged. Rerun the original failed publish job."
+            exit 1
+          fi
+
       - name: prepare-release-signing-key
         env:
           STARDUST_RELEASE_SIGNING_KEY: ${{ secrets.STARDUST_RELEASE_SIGNING_KEY }}
@@ -49,7 +58,8 @@ jobs:
           openssl pkey -in "$key_file" -check -noout
           echo "STARDUST_RELEASE_SIGNING_KEY_FILE=$key_file" >> "$GITHUB_ENV"
 
-      - name: resolve-release-tag
+      - id: version
+        name: resolve-release-tag
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
@@ -60,6 +70,7 @@ jobs:
           latest_patch=0
           found_release=false
 
+          tags=$(gh api --paginate "repos/$REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft == false) | .tag_name')
           while IFS= read -r tag; do
             if [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
               major=${BASH_REMATCH[1]}
@@ -76,7 +87,7 @@ jobs:
                 found_release=true
               fi
             fi
-          done < <(gh api --paginate "repos/$REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft == false) | .tag_name')
+          done <<< "$tags"
 
           if [[ "$found_release" == true ]]; then
             major=$latest_major
@@ -93,14 +104,57 @@ jobs:
             echo "Tag $release_tag already exists" >&2
             exit 1
           fi
-          git tag "$release_tag" "$GITHUB_SHA"
+          git update-ref "refs/tags/$release_tag" "$GITHUB_SHA" ""
+          echo "tag=$release_tag" >> "$GITHUB_OUTPUT"
 
-      - name: build-sign-and-publish-release
+      - name: build-and-sign-release
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser
           version: '~> v2'
-          args: release --clean --config .goreleaser.yaml
+          args: release --clean --skip=publish --config .goreleaser.yaml
         env:
           GITHUB_TOKEN: ${{ github.token }}
           STARDUST_RELEASE_SIGNING_KEY_FILE: ${{ runner.temp }}/stardust-release-signing-key.pem
+
+      - name: Verify the detached checksum signature
+        run: |
+          # Verify against the same public keys the installer ships.
+          sed -n '/^trusted_release_public_keys=(/,/^)/p' install.sh > "$RUNNER_TEMP/keys.sh"
+          source "$RUNNER_TEMP/keys.sh"
+          for key in "${trusted_release_public_keys[@]}"; do
+            printf '%s\n' "$key" > "$RUNNER_TEMP/release.pub"
+            if openssl dgst -sha256 -verify "$RUNNER_TEMP/release.pub" -signature dist/checksums.txt.sig dist/checksums.txt; then
+              exit 0
+            fi
+          done
+          exit 1
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/stardust-release-signing-key.pem"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release
+          path: |
+            dist/*.tar.gz
+            dist/checksums.txt
+            dist/checksums.txt.sig
+          if-no-files-found: error
+
+  publish:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release
+          path: dist
+      - uses: ch55secake/conflux@186b840c2b20c55af2e2f1f89441bd5905d24cf5
+        with:
+          tag: ${{ needs.release.outputs.tag }}
+          publish: 'true'
+          create-tag: 'true'

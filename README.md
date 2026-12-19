@@ -334,7 +334,7 @@ make build
 make lint
 ```
 
-The release workflow uses GoReleaser and publishes a GitHub release for every
+The release workflow packages with GoReleaser and uses Conflux to publish a GitHub release for every
 push to `main`. It automatically selects the next semantic version from
 published releases; manual dispatch follows the same path. Release archives are
 built for Linux and macOS on amd64 and arm64. GoReleaser signs `checksums.txt`

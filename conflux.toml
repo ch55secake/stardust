@@ -1,0 +1,7 @@
+repository = "ch55secake/stardust"
+
+[artifacts]
+checksums = "checksums.txt"
+signature = "checksums.txt.sig"
+archive = "stardust_{version}_{os}_{arch}.tar.gz"
+targets = ["linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64"]
