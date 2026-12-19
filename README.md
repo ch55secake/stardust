@@ -61,7 +61,7 @@ details.
 
 ## Build and run
 
-Requirements for building from source: Go 1.26.10 or newer.
+Requirements for building from source: Go 1.26.12 or newer.
 
 ```sh
 make build
