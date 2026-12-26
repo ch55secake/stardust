@@ -154,7 +154,7 @@ jobs:
         with:
           name: release
           path: dist
-      - uses: ch55secake/conflux@2f8d118038d72cd53b040916a8efaefd3a90d7cf
+      - uses: ch55secake/conflux@0a9d58d1bb505bb5da188d33063926723de4b40d
         env:
           CONFLUX_RESONANCE_PROJECT: stardust
         with:
